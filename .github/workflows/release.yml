@@ -1,0 +1,84 @@
+# The recommended workflow of mergeship. It runs mergeship from source, because the actions need a
+# release of mergeship, and there is none yet.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  MERGESHIP_COMMIT: 7be899a9f382d00664b81e9c60f7536071f9632e
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      released: ${{ steps.plan.outputs.released }}
+      tag: ${{ steps.plan.outputs.tag }}
+      sha: ${{ steps.plan.outputs.sha }}
+      heal: ${{ steps.plan.outputs.heal }}
+      stop: ${{ steps.trial.outputs.stop }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - id: trial
+        run: if [ -e trial/stop-after-tag ]; then echo "stop=true" >> "$GITHUB_OUTPUT"; fi
+      - run: git clone -q https://github.com/peterknezek/mergeship.git "$RUNNER_TEMP/mergeship" && git -C "$RUNNER_TEMP/mergeship" checkout -q "$MERGESHIP_COMMIT"
+      - id: plan
+        run: bun --no-install "$RUNNER_TEMP/mergeship/src/cli.ts" plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mergeship-plan
+          path: |
+            ${{ steps.plan.outputs.plan-file }}
+            ${{ steps.plan.outputs.notes-file }}
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+
+  finalize:
+    needs: plan
+    if: needs.plan.outputs.released == 'true' || needs.plan.outputs.heal == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mergeship-plan
+          path: ${{ runner.temp }}/mergeship-plan
+      - run: git clone -q https://github.com/peterknezek/mergeship.git "$RUNNER_TEMP/mergeship" && git -C "$RUNNER_TEMP/mergeship" checkout -q "$MERGESHIP_COMMIT"
+      - name: Break off between the tag and the GitHub release
+        if: needs.plan.outputs.stop == 'true'
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA"
+          exit 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          SHA: ${{ needs.plan.outputs.sha }}
+      - run: |
+          cd "$(mktemp -d "$RUNNER_TEMP/finalize.XXXXXX")"
+          : > empty.toml
+          bun --no-install "$RUNNER_TEMP/mergeship/src/cli.ts" finalize --config empty.toml --plan-dir "$RUNNER_TEMP/mergeship-plan"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

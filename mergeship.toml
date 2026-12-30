@@ -1,0 +1,3 @@
+# Until the npm package exists, only the GitHub part is tried.
+[publish]
+registry = "none"

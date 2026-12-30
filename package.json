@@ -1,0 +1,13 @@
+{
+  "name": "test-repository-with-test-npm-package",
+  "version": "0.0.0-development",
+  "description": "Only for trying mergeship. Do not use.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/peterknezek/test-repository-with-test-npm-package.git"
+  },
+  "files": ["index.js"],
+  "exports": "./index.js"
+}
